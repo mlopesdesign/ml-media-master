@@ -1,3 +1,5 @@
+> **TRAVAS DO MARCIO:** valem neste projeto. Estão no topo de `E:\Projetos\CLAUDE\PADRAO-MARCIO-CLAUDE.md` (seção TRAVAS DO MARCIO). Não copiar aqui.
+
 # ML Media Master — Permanent Agent Rules
 
 ## Environment
