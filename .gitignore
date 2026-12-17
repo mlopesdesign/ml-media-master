@@ -21,3 +21,7 @@ _staging/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Arquivos internos de trabalho (nao publicar)
+/AGENTS.md
+/REGISTRO_ACOES.md
