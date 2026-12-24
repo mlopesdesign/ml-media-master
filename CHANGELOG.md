@@ -10,6 +10,11 @@ with this file.
 
 ---
 
+## [2.11.1] - 2026-12-24
+
+### Corrigido
+- Instalação nova por WP-CLI: a abertura automática do painel encerrava o primeiro comando depois da ativação.
+
 ## [2.11.0] - 2026-12-24
 
 ### Novo

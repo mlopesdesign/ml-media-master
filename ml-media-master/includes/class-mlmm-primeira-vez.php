@@ -112,6 +112,10 @@ final class MLMM_Primeira_Vez {
 
         /** Logo depois de ativar, abre o painel na pergunta. */
         public static function abrir_painel(): void {
+                // Linha de comando (WP-CLI) também passa por aqui: sair no redirecionamento calaria o comando.
+                if (PHP_SAPI === 'cli' || (defined('WP_CLI') && WP_CLI) || 'GET' !== ($_SERVER['REQUEST_METHOD'] ?? '')) {
+                        return;
+                }
                 if (wp_doing_ajax() || isset($_GET['activate-multi']) || !current_user_can('manage_options')) { // phpcs:ignore WordPress.Security.NonceVerification
                         return;
                 }
