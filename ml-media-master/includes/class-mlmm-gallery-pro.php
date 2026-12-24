@@ -53,7 +53,7 @@ final class MLMM_Gallery_Pro_Compat {
 
         return [
             'local_items' => $count,
-            'message' => $count > 0 ? 'Itens locais com conversão automática no upload' : 'Nenhum item local encontrado',
+            'message' => $count > 0 ? 'Itens locais com conversão automática no envio' : 'Nenhum item local encontrado',
         ];
     }
 }

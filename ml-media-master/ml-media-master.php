@@ -3,7 +3,7 @@
  * Plugin Name: ML Media Master
  * Plugin URI: https://mlopesdesign.com.br
  * Description: ML Media Master para WordPress: converte JPG, JPEG e PNG para WebP automaticamente no upload (WordPress e ML Gallery Pro). GIF nunca convertido. Licença pelo site tools.mlopesdesign.com.br (teste grátis de 30 dias).
- * Version: 2.10.2
+ * Version: 2.11.0
  * Update URI: https://github.com/mlopesdesign/ml-media-master-releases
  * Requires at least: 6.0
  * Requires PHP: 8.1
@@ -17,13 +17,24 @@ if (!defined('ABSPATH')) {
         exit;
 }
 
+require_once __DIR__ . '/includes/ml-comum/carregar.php'; // Peças comuns dos plugins ML (licença e atualizador).
 require_once __DIR__ . '/includes/class-mlmm-gallery-pro.php';
-require_once __DIR__ . '/includes/class-mlmm-updater.php';
 require_once __DIR__ . '/includes/class-mlmm-license.php';
+require_once __DIR__ . '/includes/class-mlmm-primeira-vez.php';
+require_once __DIR__ . '/includes/class-mlmm-agendador.php';
+require_once __DIR__ . '/includes/class-mlmm-lote.php';
+
+// Atualização pelo GitHub (API e, se ela recusar, a página pública de versões).
+if (is_admin() || wp_doing_cron() || (defined('WP_CLI') && WP_CLI)) {
+        new ML_Comum_Atualizador(__FILE__, [
+                'testado'   => '7.2',
+                'descricao' => 'Converte JPG, JPEG e PNG para WebP no envio, na página e em lote. GIF nunca é convertido.',
+        ]);
+}
 
 final class ML_Media_Master {
         private const OPTION_KEY = 'ml_media_master_settings';
-        private const VERSION = '2.10.2';
+        private const VERSION = '2.11.0';
         // 2.10.2: fila de conversão WebP em segundo plano (antes a conversão rodava
         // dentro da renderização da página e derrubava o front-end com 500).
         private const WEBP_QUEUE_OPTION = 'mlmm_webp_queue';
@@ -38,6 +49,7 @@ final class ML_Media_Master {
         private const WEBP_QUEUE_BATCH = 10;
         private const WEBP_QUEUE_TIME_BUDGET = 20;
         private const WEBP_QUEUE_MAX_ATTEMPTS = 3;
+        private const KEPT_META = '_mlmm_originais_guardados';
         private const ADMIN_TOAST_TRANSIENT = 'ml_media_master_admin_toast';
         private const VERSION_SEEN_OPTION = 'ml_media_master_version_seen';
 
@@ -87,37 +99,25 @@ final class ML_Media_Master {
          */
         private $webp_owner_exempt = [];
 
-        private function get_current_language(): string {
-                $locale = function_exists('determine_locale') ? (string) determine_locale() : (string) get_locale();
-                $locale = strtolower($locale);
+        /**
+         * Endereços já conferidos no HTML desta página.
+         *
+         * @var array<string, string>
+         */
+        private $html_url_cache = [];
 
-                if (strpos($locale, 'pt') === 0) {
-                        return 'pt';
-                }
-
-                if (strpos($locale, 'es') === 0) {
-                        return 'es';
-                }
-
-                return 'en';
-        }
-
+        /**
+         * 2.11.0: o painel é sempre em português, em qualquer idioma do site. Antes, fora do
+         * português e do espanhol, metade da tela caía em inglês.
+         */
         private function t(string $pt, string $en = '', string $es = ''): string {
-                $lang = $this->get_current_language();
+                unset($en, $es);
 
-                if ($lang === 'pt') {
-                        return $pt;
-                }
-
-                if ($lang === 'es') {
-                        return $es !== '' ? $es : ($en !== '' ? $en : $pt);
-                }
-
-                return $en !== '' ? $en : $pt;
+                return $pt;
         }
 
         private function get_logo_url(): string {
-                return esc_url(plugin_dir_url(__FILE__) . 'assets/images/logo-wordpress.png');
+                return esc_url(plugin_dir_url(__FILE__) . 'assets/images/logo-ml.svg');
         }
 
         /**
@@ -127,6 +127,8 @@ final class ML_Media_Master {
                 return [
                         'saved' => $this->t('Configurações salvas.', 'Settings saved.', 'Configuración guardada.'),
                         'whatsNewTitle' => $this->t('Novidades da versão', "What's new", 'Novedades de la versión'),
+                        'ajax'          => admin_url('admin-ajax.php'),
+                        'nonce'         => wp_create_nonce(MLMM_Lote::NONCE),
                 ];
         }
         public function __construct() {
@@ -156,7 +158,7 @@ final class ML_Media_Master {
                 add_filter('post_thumbnail_html', [$this, 'filter_html_content_urls_to_webp'], 20, 1);
                 add_filter('widget_text', [$this, 'filter_html_content_urls_to_webp'], 20, 1);
                 add_filter('widget_block_content', [$this, 'filter_html_content_urls_to_webp'], 20, 1);
-                add_filter('render_block', [$this, 'filter_html_content_urls_to_webp'], 20, 1);
+                add_filter('render_block', [$this, 'filter_block_urls_to_webp'], 20, 1);
 
                 // ML Gallery Pro integration: convert local uploads to WebP immediately
                 // after MLGP persists new items to disk and to the database.
@@ -168,16 +170,20 @@ final class ML_Media_Master {
                 add_action(self::WEBP_QUEUE_HOOK, [$this, 'process_webp_queue']);
                 add_action('shutdown', [$this, 'flush_webp_queue'], 0);
 
-                // GitHub Releases auto-updater (native WordPress update flow).
-                if (class_exists('MLMM_Updater')) {
-                        (new MLMM_Updater(__FILE__, self::VERSION))->init();
-                }
+                // 2.11.0: pergunta da primeira ativação, fila que anda sem o agendador do WordPress
+                // e conversão em lote.
+                MLMM_Primeira_Vez::boot();
+                MLMM_Agendador::boot();
+                MLMM_Lote::boot($this);
+                add_action('delete_attachment', [$this, 'delete_kept_originals'], 10, 1);
         }
 
         /**
          * @return array<string, mixed>
          */
         private function get_default_settings(): array {
+                // Atenção: estes valores são os de quem JÁ usa o plugin e nunca salvou a tela (1280 px,
+                // WebP e original apagado). Instalação nova grava os dela em MLMM_Primeira_Vez.
                 return [
                         'enabled'                     => 1,
                         'max_long_edge'               => 1280,
@@ -196,7 +202,7 @@ final class ML_Media_Master {
         /**
          * @return array<string, mixed>
          */
-        private function get_settings(): array {
+        public function get_settings(): array {
                 $saved = get_option(self::OPTION_KEY, []);
                 if (!is_array($saved)) {
                         $saved = [];
@@ -271,13 +277,13 @@ final class ML_Media_Master {
                         'ml_media_master_main',
                         [
                                 'key'   => 'enabled',
-                                'label' => $this->t('Ativar o processamento automático no upload.', 'Enable automatic processing on upload.', 'Activar el procesamiento automático en la carga.'),
+                                'label' => $this->t('Converter automaticamente cada foto enviada.', 'Enable automatic processing on upload.', 'Activar el procesamiento automático en la carga.'),
                         ]
                 );
 
                 add_settings_field(
                         'max_long_edge',
-                        $this->t('Aresta longa máxima (px)', 'Maximum long edge (px)', 'Lado largo máximo (px)'),
+                        $this->t('Lado maior da foto (px)', 'Maximum long edge (px)', 'Lado largo máximo (px)'),
                         [$this, 'render_number_field'],
                         'ml-media-master',
                         'ml_media_master_main',
@@ -364,7 +370,7 @@ final class ML_Media_Master {
 
                 add_settings_field(
                         'disable_generated_sizes',
-                        $this->t('Desativar subtamanhos do WordPress', 'Disable WordPress sub-sizes', 'Desactivar sub-tamaños de WordPress'),
+                        $this->t('Desativar as miniaturas do WordPress', 'Disable WordPress sub-sizes', 'Desactivar sub-tamaños de WordPress'),
                         [$this, 'render_checkbox_field'],
                         'ml-media-master',
                         'ml_media_master_main',
@@ -376,25 +382,25 @@ final class ML_Media_Master {
 
                 add_settings_field(
                         'disable_wp_big_image_scale',
-                        $this->t('Desativar redimensionamento grande do core', 'Disable core large image scaling', 'Desactivar el redimensionado grande del core'),
+                        $this->t('Desativar a redução automática do WordPress', 'Disable core large image scaling', 'Desactivar el redimensionado grande del core'),
                         [$this, 'render_checkbox_field'],
                         'ml-media-master',
                         'ml_media_master_main',
                         [
                                 'key'   => 'disable_wp_big_image_scale',
-                                'label' => $this->t('Desabilitar o big_image_size_threshold do WordPress.', 'Disable WordPress big_image_size_threshold.', 'Desactivar el big_image_size_threshold de WordPress.'),
+                                'label' => $this->t('O WordPress não cria a cópia de 2560 px (-scaled); quem reduz a foto é o ML Media Master.', 'Disable WordPress big_image_size_threshold.', 'Desactivar el big_image_size_threshold de WordPress.'),
                         ]
                 );
 
                 add_settings_field(
                         'serve_existing_webp_uploads',
-                        $this->t('Servir WebP dos uploads antigos', 'Serve WebP for legacy uploads', 'Servir WebP de cargas antiguas'),
+                        $this->t('Mostrar WebP no lugar das fotos antigas', 'Serve WebP for legacy uploads', 'Servir WebP de cargas antiguas'),
                         [$this, 'render_checkbox_field'],
                         'ml-media-master',
                         'ml_media_master_main',
                         [
                                 'key'   => 'serve_existing_webp_uploads',
-                                'label' => $this->t('Quando existir .webp correspondente em uploads, servir .webp no frontend do WordPress.', 'When a matching .webp exists in uploads, serve .webp on the WordPress frontend.', 'Cuando exista un .webp correspondiente en uploads, servir .webp en el frontend de WordPress.'),
+                                'label' => $this->t('Quando a foto antiga já tiver um WebP, o site mostra o WebP.', 'When a matching .webp exists in uploads, serve .webp on the WordPress frontend.', 'Cuando exista un .webp correspondiente en uploads, servir .webp en el frontend de WordPress.'),
                         ]
                 );
 
@@ -464,7 +470,7 @@ final class ML_Media_Master {
         }
 
         public function render_main_section(): void {
-                echo '<p>' . esc_html($this->t('Defina o comportamento do processamento automático de imagens no upload padrão do WordPress, nos uploads antigos e no HTML renderizado.', 'Set the behavior for automatic image processing on standard WordPress uploads, legacy uploads and rendered HTML.', 'Define el comportamiento del procesamiento automático de imágenes en la carga estándar de WordPress, las cargas antiguas y el HTML renderizado.')) . '</p>';
+                echo '<p>' . esc_html($this->t('Como tratar as fotos novas, as antigas e as que aparecem nas páginas.', 'Set the behavior for automatic image processing on standard WordPress uploads, legacy uploads and rendered HTML.', 'Define el comportamiento del procesamiento automático de imágenes en la carga estándar de WordPress, las cargas antiguas y el HTML renderizado.')) . '</p>';
         }
 
         /**
@@ -587,7 +593,7 @@ final class ML_Media_Master {
                 echo '<tr><td><strong>Pacote Agência</strong></td><td>Uma chave para todos os plugins ML em 5, 10 ou 50 sites.</td></tr>';
                 echo '<tr><td><strong>Sem licença</strong></td><td>A otimização continua: novas imagens seguem virando WebP e o site continua mostrando as imagens otimizadas. Só as configurações ficam bloqueadas para alterar. Nada é apagado.</td></tr>';
                 echo '</tbody></table>';
-                echo '<p class="mlmm-muted" style="margin-top:12px;">A licença é conferida uma vez por dia. Sem internet, o site continua liberado por até 7 dias.</p>';
+                echo '<p class="mlmm-muted" style="margin-top:12px;">A licença é conferida uma vez por dia. Se o servidor de licenças estiver fora do ar, a sua licença continua valendo.</p>';
                 echo '</div>';
                 echo '</div>';
                 echo '</section>';
@@ -624,11 +630,7 @@ final class ML_Media_Master {
                 update_option(self::VERSION_SEEN_OPTION, self::VERSION, false);
 
                 return [
-                        'message' => $this->t(
-                                'ML Media Master ' . self::VERSION . ' instalado. A licença agora é feita pelo site tools.mlopesdesign.com.br, com teste grátis de 30 dias. A otimização das imagens continua igual.',
-                                'ML Media Master ' . self::VERSION . ' installed. Licensing now runs through tools.mlopesdesign.com.br, with a 30-day free trial. Image optimization works as before.',
-                                'ML Media Master ' . self::VERSION . ' instalado. La licencia ahora se gestiona en tools.mlopesdesign.com.br, con prueba gratuita de 30 días. La optimización de imágenes sigue igual.'
-                        ),
+                        'message' => 'ML Media Master ' . self::VERSION . ' instalado. Novidade: conversão em lote das fotos antigas. As suas configurações continuam as mesmas.',
                         'type'    => 'success',
                         'timeout' => 10000,
                 ];
@@ -642,7 +644,7 @@ final class ML_Media_Master {
                 $deferred_toast = $this->consume_admin_toast();
                 $version_toast = $this->consume_version_toast();
 
-                echo '<div class="wrap mlmm-admin-wrap">';
+                echo '<div class="wrap mlmm-admin-wrap" lang="pt-BR">';
                 echo '<div id="mlmm-toast-area" aria-live="polite" aria-atomic="true"></div>';
 
                 if (is_array($deferred_toast) && !empty($deferred_toast['message'])) {
@@ -655,21 +657,24 @@ final class ML_Media_Master {
                 echo '<div class="mlmm-hero">';
                 echo '<div class="mlmm-hero-brand">';
                 echo '<div class="mlmm-hero-mark"><img src="' . $this->get_logo_url() . '" alt="ML Lopes Design"></div>';
-                echo '<div class="mlmm-hero-copy">';
-                echo '<span class="mlmm-hero-eyebrow">ML Media Master</span>';
-                echo '<h1>ML Media Master</h1>';
-                echo '<p>' . esc_html($this->t('Conversão automática de JPG, JPEG e PNG para WebP no upload do WordPress e do ML Gallery Pro. GIF nunca é convertido.', 'Automatic JPG, JPEG and PNG to WebP conversion on WordPress and ML Gallery Pro upload. GIF is never converted.', 'Conversión automática de JPG, JPEG y PNG a WebP en la carga de WordPress y ML Gallery Pro. GIF nunca se convierte.')) . '</p>';
-                echo '</div>';
+                echo '<div class="mlmm-hero-copy"><div class="mlmm-brand-name" translate="no">ML Media Master</div><div class="mlmm-brand-sub">Otimização de imagens</div></div>';
                 echo '</div>';
                 echo '<div class="mlmm-hero-meta"><span class="mlmm-version-badge">v' . esc_html(self::VERSION) . '</span></div>';
                 echo '</div>';
 
+                $mlgp = $this->is_mlgp_available();
                 echo '<div class="mlmm-tab-nav" role="tablist" aria-label="Seções do ML Media Master">';
-                echo '<button type="button" class="mlmm-tab-button is-active" data-tab="dashboard" role="tab" aria-selected="true">Dashboard</button>';
-                echo '<button type="button" class="mlmm-tab-button' . (!$this->is_mlgp_available() ? ' is-disabled' : '') . '" data-tab="mlgallery" role="tab" aria-selected="false"' . (!$this->is_mlgp_available() ? ' disabled="disabled" aria-disabled="true"' : '') . '>ML Gallery Pro</button>';
+                echo '<button type="button" class="mlmm-tab-button is-active" data-tab="dashboard" role="tab" aria-selected="true">Início</button>';
+                echo '<button type="button" class="mlmm-tab-button" data-tab="lote" role="tab" aria-selected="false">Conversão em lote</button>';
+                echo '<button type="button" class="mlmm-tab-button' . ($mlgp ? '' : ' is-disabled') . '" data-tab="mlgallery" role="tab" aria-selected="false"' . ($mlgp ? '' : ' disabled="disabled" aria-disabled="true" title="O ML Gallery Pro não está instalado neste site"') . '>ML Gallery Pro</button>';
                 echo '<button type="button" class="mlmm-tab-button" data-tab="configuracoes" role="tab" aria-selected="false">Configurações</button>';
                 echo '<button type="button" class="mlmm-tab-button" data-tab="licenca" role="tab" aria-selected="false">Licença</button>';
                 echo '</div>';
+
+                echo '<div class="mlmm-page-title"><h1>Suas fotos em WebP</h1><p>Conversão automática de JPG, JPEG e PNG para WebP no envio do WordPress e do ML Gallery Pro. GIF nunca é convertido.</p></div>';
+
+                MLMM_Primeira_Vez::render();
+                MLMM_Agendador::render_aviso();
 
                 if (MLMM_License::is_locked()) {
                         MLMM_License::render_locked_notice();
@@ -680,10 +685,10 @@ final class ML_Media_Master {
                 // ---- Dashboard ----
                 echo '<section class="mlmm-tab-panel is-active" data-tab-panel="dashboard">';
                 echo '<div class="mlmm-summary-grid">';
-                echo '<div class="mlmm-summary-card"><span class="mlmm-summary-label">Conversão no upload</span><strong>' . esc_html(!empty($this->settings['enabled']) ? $this->t('Ativa', 'Active', 'Activa') : $this->t('Desativada', 'Disabled', 'Desactivada')) . '</strong><small>' . esc_html($this->t('JPG/JPEG/PNG para WebP automaticamente', 'JPG/JPEG/PNG to WebP automatically', 'JPG/JPEG/PNG a WebP automáticamente')) . '</small></div>';
+                echo '<div class="mlmm-summary-card"><span class="mlmm-summary-label">Conversão no envio</span><strong>' . esc_html(!empty($this->settings['enabled']) ? $this->t('Ativa', 'Active', 'Activa') : $this->t('Desativada', 'Disabled', 'Desactivada')) . '</strong><small>' . esc_html($this->t('JPG/JPEG/PNG para WebP automaticamente', 'JPG/JPEG/PNG to WebP automatically', 'JPG/JPEG/PNG a WebP automáticamente')) . '</small></div>';
                 echo '<div class="mlmm-summary-card"><span class="mlmm-summary-label">Ambiente pronto</span><strong>' . esc_html($this->has_any_conversion_engine() ? $this->t('Sim', 'Yes', 'Sí') : 'Revisar') . '</strong><small>' . esc_html($this->has_any_conversion_engine() ? 'Motor ' . $this->get_conversion_engine_label() . ' disponível' : 'Nenhum motor disponível') . '</small></div>';
-                echo '<div class="mlmm-summary-card"><span class="mlmm-summary-label">Remoção segura</span><strong>' . (!empty($this->settings['delete_original']) ? 'Ativa' : 'Desativada') . '</strong><small>Originais só saem após validação do WebP</small></div>';
-                echo '<div class="mlmm-summary-card"><span class="mlmm-summary-label">Suporte legado</span><strong>' . (!empty($this->settings['serve_existing_webp_uploads']) ? 'Ativo' : 'Desativado') . '</strong><small>Uploads antigos e URLs diretas</small></div>';
+                echo '<div class="mlmm-summary-card"><span class="mlmm-summary-label">Remover original</span><strong>' . (!empty($this->settings['delete_original']) ? 'Ativa' : 'Desativada') . '</strong><small>Originais só saem após validação do WebP</small></div>';
+                echo '<div class="mlmm-summary-card"><span class="mlmm-summary-label">Fotos antigas</span><strong>' . (!empty($this->settings['serve_existing_webp_uploads']) ? 'Ativo' : 'Desativado') . '</strong><small>Endereços antigos abrem o WebP</small></div>';
                 if ($this->is_mlgp_available()) {
                         $mlgp_summary = $this->gallery_pro_compat->get_dashboard_summary();
                         echo '<div class="mlmm-summary-card"><span class="mlmm-summary-label">ML Gallery Pro</span><strong>' . esc_html((string) ($mlgp_summary['local_items'] ?? 0)) . '</strong><small>' . esc_html((string) ($mlgp_summary['message'] ?? 'Compatibilidade carregada')) . '</small></div>';
@@ -691,11 +696,16 @@ final class ML_Media_Master {
                 echo '</div>';
 
                 echo '<div class="mlmm-card">';
-                echo '<div class="mlmm-card-header"><div><h2>Ambiente</h2><p class="mlmm-muted">Diagnóstico das dependências do servidor para conversão WebP.</p></div></div>';
+                echo '<div class="mlmm-card-header"><div><h2>Ambiente</h2><p class="mlmm-muted">O que este servidor tem para gerar WebP.</p></div></div>';
                 echo '<div id="mlmm-environment-table">';
                 $this->render_environment_table();
                 echo '</div>';
                 echo '</div>';
+                echo '</section>';
+
+                // ---- Conversão em lote ----
+                echo '<section class="mlmm-tab-panel" data-tab-panel="lote">';
+                MLMM_Lote::render($this);
                 echo '</section>';
 
                 // ---- ML Gallery Pro ----
@@ -706,7 +716,7 @@ final class ML_Media_Master {
                 // ---- Configurações ----
                 echo '<section class="mlmm-tab-panel" data-tab-panel="configuracoes">';
                 echo '<div class="mlmm-card">';
-                echo '<div class="mlmm-card-header"><div><h2>Configurações</h2><p class="mlmm-muted">Parâmetros do motor de conversão, comportamento do upload e integração com frontend.</p></div></div>';
+                echo '<div class="mlmm-card-header"><div><h2>Configurações</h2><p class="mlmm-muted">Tamanho, qualidade e o que fazer com a foto original.</p></div></div>';
                 echo '<form method="post" action="options.php">';
                 settings_fields('ml_media_master_group');
                 do_settings_sections('ml-media-master');
@@ -740,7 +750,7 @@ final class ML_Media_Master {
                 echo '<tr><td><strong>jpegtran</strong></td><td>' . esc_html($this->binary_exists('jpegtran') ? 'OK' : $this->t('Não encontrado', 'Not found', 'No encontrado')) . '</td></tr>';
                 echo '<tr><td><strong>pngquant</strong></td><td>' . esc_html($this->binary_exists('pngquant') ? 'OK' : $this->t('Não encontrado', 'Not found', 'No encontrado')) . '</td></tr>';
                 echo '<tr><td><strong>optipng</strong></td><td>' . esc_html($this->binary_exists('optipng') ? 'OK' : $this->t('Não encontrado', 'Not found', 'No encontrado')) . '</td></tr>';
-                echo '<tr><td><strong>Diretório temporário</strong></td><td>' . esc_html(is_writable(get_temp_dir()) ? $this->t('Gravável', 'Writable', 'Grabable') : $this->t('Não gravável', 'Not writable', 'No grabable')) . '</td></tr>';
+                echo '<tr><td><strong>Diretório temporário</strong></td><td>' . esc_html(wp_is_writable(get_temp_dir()) ? $this->t('Gravável', 'Writable', 'Grabable') : $this->t('Não gravável', 'Not writable', 'No grabable')) . '</td></tr>';
                 echo '</tbody></table>';
         }
 
@@ -874,10 +884,30 @@ final class ML_Media_Master {
 
 
         /**
+         * Bloco dentro do conteúdo do post ou de um widget: o filtro do conteúdo inteiro roda logo
+         * depois e já troca todos os endereços de uma vez. Aqui só sobram os blocos do tema.
+         *
+         * @param mixed $content
+         * @return mixed
+         */
+        public function filter_block_urls_to_webp($content) {
+                if (doing_filter('the_content') || doing_filter('widget_block_content')) {
+                        return $content;
+                }
+
+                return $this->filter_html_content_urls_to_webp($content);
+        }
+
+        /**
          * @param mixed $content
          * @return mixed
          */
         public function filter_html_content_urls_to_webp($content) {
+                // Sem JPG nem PNG no texto não há o que trocar: sai antes de qualquer trabalho.
+                if (!is_string($content) || (stripos($content, '.jp') === false && stripos($content, '.png') === false)) {
+                        return $content;
+                }
+
                 $this->settings = $this->get_settings();
 
                 if (empty($this->settings['serve_existing_webp_uploads'])) {
@@ -900,7 +930,12 @@ final class ML_Media_Master {
                         function (array $matches): string {
                                 $url = isset($matches[0]) ? (string) $matches[0] : '';
 
-                                return $this->maybe_swap_upload_url_to_webp($url);
+                                // Cada endereço é conferido no disco uma vez por página.
+                                if (!isset($this->html_url_cache[$url])) {
+                                        $this->html_url_cache[$url] = $this->maybe_swap_upload_url_to_webp($url);
+                                }
+
+                                return $this->html_url_cache[$url];
                         },
                         $content
                 );
@@ -983,7 +1018,13 @@ final class ML_Media_Master {
                 }
 
                 $query = wp_parse_url($request_uri, PHP_URL_QUERY);
-                $redirect_url = home_url($redirect_path);
+                // 2.11.0: $redirect_path já traz a subpasta do WordPress. home_url($redirect_path) a
+                // repetia (/loja/loja/wp-content/...); aqui entra só o endereço do site, sem caminho.
+                $home = wp_parse_url(home_url());
+                if (!is_array($home) || empty($home['host'])) {
+                        return;
+                }
+                $redirect_url = ($home['scheme'] ?? 'https') . '://' . $home['host'] . (isset($home['port']) ? ':' . $home['port'] : '') . $redirect_path;
                 if (is_string($query) && $query !== '') {
                         $redirect_url .= '?' . $query;
                 }
@@ -1138,6 +1179,11 @@ final class ML_Media_Master {
                 unset($webp_path);
 
                 if ($original_path === '' || isset($this->webp_queue_pending[$original_path])) {
+                        return;
+                }
+
+                // Instalação nova: nenhuma foto antiga é tocada antes de o dono do site escolher.
+                if (MLMM_Primeira_Vez::aguardando()) {
                         return;
                 }
 
@@ -1394,6 +1440,14 @@ final class ML_Media_Master {
 
                 $this->settings = $this->get_settings();
 
+                // 2.11.0: rodada de segurança. Se uma foto derrubar o processo, a fila e o lote voltam
+                // sozinhos (depois que a trava de 10 minutos vence) em vez de parar para sempre.
+                if (function_exists('set_time_limit')) {
+                        @set_time_limit(180);
+                }
+                wp_clear_scheduled_hook(self::WEBP_QUEUE_HOOK);
+                wp_schedule_single_event(time() + 11 * MINUTE_IN_SECONDS, self::WEBP_QUEUE_HOOK);
+
                 $budget = self::WEBP_QUEUE_TIME_BUDGET;
                 $max_exec = (int) ini_get('max_execution_time');
                 if ($max_exec > 0) {
@@ -1455,9 +1509,16 @@ final class ML_Media_Master {
                         }
                 }
 
+                // Lote em andamento com a tela fechada: continua aqui, no tempo que sobrou.
+                $left = $budget - (time() - $started);
+                if ($left > 0 && MLMM_Lote::rodando()) {
+                        MLMM_Lote::converter($left);
+                }
+
+                wp_clear_scheduled_hook(self::WEBP_QUEUE_HOOK); // terminou bem: a de segurança sai.
                 wp_cache_delete(self::WEBP_QUEUE_OPTION, 'options');
                 $queue = get_option(self::WEBP_QUEUE_OPTION, []);
-                if (!is_array($queue) || empty($queue)) {
+                if ((!is_array($queue) || empty($queue)) && !MLMM_Lote::rodando()) {
                         delete_option(self::WEBP_QUEUE_OPTION);
                 } elseif (!wp_next_scheduled(self::WEBP_QUEUE_HOOK)) {
                         wp_schedule_single_event(time() + 60, self::WEBP_QUEUE_HOOK);
@@ -1654,9 +1715,149 @@ final class ML_Media_Master {
                                         @unlink($old_file);
                                 }
                         }
+                } else {
+                        $this->remember_kept_originals($attachment_id, $to_delete);
                 }
 
                 return $metadata;
+        }
+
+        /**
+         * Anota no anexo quais JPG/PNG ficaram guardados. O anexo passa a apontar para o WebP e o
+         * WordPress perde o original de vista: sem isto, apagar a foto na Biblioteca deixaria o
+         * original esquecido no disco para sempre.
+         *
+         * @param array<int, string> $files
+         */
+        private function remember_kept_originals(int $attachment_id, array $files): void {
+                $kept = get_post_meta($attachment_id, self::KEPT_META, true);
+                $kept = is_array($kept) ? $kept : [];
+                foreach ($files as $file) {
+                        if (is_string($file) && $file !== '' && file_exists($file)) {
+                                $kept[] = _wp_relative_upload_path($file);
+                        }
+                }
+                $kept = array_values(array_unique($kept));
+                if (!empty($kept)) {
+                        update_post_meta($attachment_id, self::KEPT_META, $kept);
+                }
+        }
+
+        /** Foto apagada de vez na Biblioteca: o original guardado sai junto, se for só dela. */
+        public function delete_kept_originals(int $attachment_id): void {
+                $kept = get_post_meta($attachment_id, self::KEPT_META, true);
+                $uploads = wp_get_upload_dir();
+                if (!is_array($kept) || empty($uploads['basedir'])) {
+                        return;
+                }
+                foreach ($kept as $relative) {
+                        $real = $this->resolve_upload_file(trailingslashit((string) $uploads['basedir']) . ltrim((string) $relative, '/'));
+                        if ($real === '' || !preg_match('/\.(jpe?g|png)$/i', $real)) {
+                                continue;
+                        }
+                        if (array_diff($this->find_attachment_ids_for_upload_path($real), [$attachment_id])) {
+                                continue; // outra foto da Biblioteca usa o mesmo arquivo.
+                        }
+                        @unlink($real);
+                }
+        }
+
+        /* ---------------------------------------------------------- conversão em lote */
+
+        /** Motivo que impede o lote de começar, ou '' se pode. */
+        public function batch_blocker(): string {
+                $this->settings = $this->get_settings();
+                if (MLMM_Primeira_Vez::aguardando()) {
+                        return 'Antes, responda no alto desta página o que fazer com a foto original.';
+                }
+                if (!$this->has_any_conversion_engine()) {
+                        return 'O servidor não tem nenhum programa capaz de gerar WebP. Peça à hospedagem para ligar a extensão GD com WebP ou o Imagick.';
+                }
+                if (empty($this->settings['enabled'])) {
+                        return 'A otimização está desligada. Ligue "Ativar otimização" em Configurações para converter em lote.';
+                }
+                if (!empty($this->settings['delete_original']) && empty($this->settings['serve_existing_webp_uploads'])) {
+                        return 'Com "Remover original" ligado, ligue também "Mostrar WebP no lugar das fotos antigas". Sem isso, as páginas antigas ficariam sem as fotos.';
+                }
+
+                return '';
+        }
+
+        public function batch_lock(): bool {
+                return $this->acquire_webp_queue_lock();
+        }
+
+        public function batch_unlock(): void {
+                $this->release_webp_queue_lock();
+        }
+
+        /**
+         * Converte uma foto da Biblioteca pelo mesmo caminho do envio.
+         *
+         * @return string '' se converteu; senão, o motivo em português.
+         */
+        public function batch_convert(int $attachment_id): string {
+                $this->settings = $this->get_settings();
+                $file = get_attached_file($attachment_id, true);
+                if (!is_string($file) || $file === '') {
+                        return 'A foto está na Biblioteca, mas sem arquivo ligado a ela.';
+                }
+                if (!preg_match('/\.(jpe?g|png)$/i', $file)) {
+                        return 'A extensão do arquivo não é JPG, JPEG nem PNG.';
+                }
+
+                $webp = (string) preg_replace('/\.(jpe?g|png)$/i', '.webp', $file);
+                if (!file_exists($file)) {
+                        $metadata = wp_get_attachment_metadata($attachment_id);
+                        $metadata = is_array($metadata) ? $metadata : [];
+                        $new_metadata = $this->relink_attachment_to_existing_webp($metadata, $attachment_id);
+                        if ($new_metadata === $metadata) {
+                                return 'O arquivo não existe mais no servidor.';
+                        }
+                        wp_update_attachment_metadata($attachment_id, $new_metadata);
+                        return '';
+                }
+
+                $real = $this->resolve_upload_file($file);
+                if ($real === '') {
+                        return 'O arquivo está fora da pasta de envios do WordPress.';
+                }
+                if (!is_readable($real) || !is_writable(dirname($real))) {
+                        return 'O servidor não deixa ler o arquivo ou gravar na pasta dele.';
+                }
+                if (!is_array(wp_get_attachment_metadata($attachment_id))) {
+                        // Foto importada sem os dados do WordPress: grava o mínimo para ser convertida.
+                        $size = @getimagesize($real);
+                        if (!is_array($size)) {
+                                return 'O arquivo não abre como imagem.';
+                        }
+                        wp_update_attachment_metadata($attachment_id, [
+                                'width'  => (int) $size[0],
+                                'height' => (int) $size[1],
+                                'file'   => _wp_relative_upload_path($file),
+                                'sizes'  => [],
+                        ]);
+                }
+
+                $webp_real = (string) preg_replace('/\.(jpe?g|png)$/i', '.webp', $real);
+                $owned = $this->webp_owned_by_other_attachment($webp, $attachment_id);
+                $this->convert_queued_original($real, $webp_real);
+
+                clean_post_cache($attachment_id);
+                if (strtolower((string) get_post_mime_type($attachment_id)) === 'image/webp') {
+                        return '';
+                }
+                if ($owned) {
+                        return 'Já existe um WebP com o mesmo nome, de outra foto. Nada foi alterado.';
+                }
+                if (file_exists($webp_real) && !$this->is_real_webp($webp_real)) {
+                        return 'Já existe um WebP com o mesmo nome que não abre direito. Nada foi alterado.';
+                }
+                if (!@getimagesize($real)) {
+                        return 'O arquivo não abre como imagem.';
+                }
+
+                return 'O servidor não conseguiu converter esta foto (pode ser grande demais para a memória dele).';
         }
 
         public function handle_mlgp_items_stored(array $items, int $gallery_id): void {
@@ -1879,6 +2080,12 @@ final class ML_Media_Master {
                         return;
                 }
 
+                // 2.11.0: respeita "Remover original" desligado. Antes apagava o JPG/PNG da galeria
+                // mesmo com a opção pedindo para guardar.
+                if (empty($this->settings['delete_original'])) {
+                        return;
+                }
+
                 // Special upload-optimizer build: after the MLGP row points to WebP,
                 // remove the previous JPG/JPEG/PNG variants. Never remove GIF/WebP.
                 foreach ($converted_paths as $path_key => $new_path) {
@@ -2050,6 +2257,8 @@ final class ML_Media_Master {
                                         @unlink($old_file);
                                 }
                         }
+                } else {
+                        $this->remember_kept_originals($attachment_id, $originals_to_delete);
                 }
 
                 return $metadata;
@@ -2133,7 +2342,7 @@ final class ML_Media_Master {
                         return 'gd';
                 }
 
-                return 'none';
+                return 'nenhum';
         }
 
         private function gd_create_image_from_file(string $input, string $mime) {
@@ -2875,12 +3084,12 @@ final class ML_Media_Master {
                 $summary = $this->gallery_pro_compat->get_dashboard_summary();
 
                 echo '<div class="mlmm-card">';
-                echo '<div class="mlmm-card-header"><div><h2>ML Gallery Pro</h2><p class="mlmm-muted">Conversão automática integrada: novos uploads do ML Gallery Pro são convertidos para WebP imediatamente após o armazenamento, com relink seguro do banco.</p></div><div class="mlmm-chip">' . esc_html($this->t('Detectado', 'Detected', 'Detectado')) . '</div></div>';
+                echo '<div class="mlmm-card-header"><div><h2>ML Gallery Pro</h2><p class="mlmm-muted">As fotos enviadas pelo ML Gallery Pro viram WebP na hora do envio, e a galeria já aponta para o arquivo novo.</p></div><div class="mlmm-chip">' . esc_html($this->t('Detectado', 'Detected', 'Detectado')) . '</div></div>';
                 echo '<div class="mlmm-summary-grid">';
                 echo '<div class="mlmm-summary-card"><span class="mlmm-summary-label">' . esc_html($this->t('Itens locais', 'Local items', 'Ítems locales')) . '</span><strong>' . esc_html((string) ($summary['local_items'] ?? 0)) . '</strong><small>' . esc_html((string) ($summary['message'] ?? '')) . '</small></div>';
-                echo '<div class="mlmm-summary-card"><span class="mlmm-summary-label">' . esc_html($this->t('Conversão no upload', 'Upload conversion', 'Conversión en la carga')) . '</span><strong>' . esc_html(!empty($this->settings['enabled']) ? $this->t('Ativa', 'Active', 'Activa') : $this->t('Desativada', 'Disabled', 'Desactivada')) . '</strong><small>' . esc_html($this->t('Hook mlgp_after_items_stored ativo', 'mlgp_after_items_stored hook active', 'Hook mlgp_after_items_stored activo')) . '</small></div>';
+                echo '<div class="mlmm-summary-card"><span class="mlmm-summary-label">' . esc_html($this->t('Conversão no envio', 'Upload conversion', 'Conversión en la carga')) . '</span><strong>' . esc_html(!empty($this->settings['enabled']) ? $this->t('Ativa', 'Active', 'Activa') : $this->t('Desativada', 'Disabled', 'Desactivada')) . '</strong><small>' . esc_html($this->t('Ligada ao envio de fotos da galeria', 'mlgp_after_items_stored hook active', 'Hook mlgp_after_items_stored activo')) . '</small></div>';
                 echo '</div>';
-                echo '<div class="mlmm-card mlmm-card-inline" style="margin-top:14px;"><strong>' . esc_html($this->t('Regras fixas', 'Fixed rules', 'Reglas fijas')) . '</strong><div>' . esc_html($this->t('GIF nunca converte. Thumbs nunca mudam de tamanho. JPG/JPEG/PNG são convertidos para WebP e os paths/URLs do banco são religados com segurança.', 'GIF is never converted. Thumbs never change size. JPG/JPEG/PNG are converted to WebP and database paths/URLs are safely relinked.', 'GIF nunca se convierte. Las miniaturas nunca cambian de tamaño. JPG/JPEG/PNG se convierten a WebP y los paths/URLs de la base se reenlazan con seguridad.')) . '</div></div>';
+                echo '<div class="mlmm-card mlmm-card-inline" style="margin-top:14px;"><strong>' . esc_html($this->t('Regras fixas', 'Fixed rules', 'Reglas fijas')) . '</strong><div>' . esc_html($this->t('GIF nunca é convertido. As miniaturas nunca mudam de tamanho. JPG, JPEG e PNG viram WebP, e os endereços da galeria são atualizados com segurança.', 'GIF is never converted. Thumbs never change size. JPG/JPEG/PNG are converted to WebP and database paths/URLs are safely relinked.', 'GIF nunca se convierte. Las miniaturas nunca cambian de tamaño. JPG/JPEG/PNG se convierten a WebP y los paths/URLs de la base se reenlazan con seguridad.')) . '</div></div>';
                 echo '</div>';
         }
 
@@ -2891,6 +3100,8 @@ final class ML_Media_Master {
 new ML_Media_Master();
 
 // 2.10.2: ao desativar, desagenda a fila de conversão WebP em segundo plano.
+register_activation_hook(__FILE__, ['MLMM_Primeira_Vez', 'ativar']);
+
 register_deactivation_hook(__FILE__, static function (): void {
         wp_clear_scheduled_hook('mlmm_process_webp_queue');
 });

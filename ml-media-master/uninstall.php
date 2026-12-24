@@ -3,7 +3,7 @@ if (!defined('WP_UNINSTALL_PLUGIN')) {
     exit;
 }
 
-// Options actually used by ML Media Master.
+// Opções usadas pelo ML Media Master.
 $mlmm_options = [
     'ml_media_master_settings',
     'ml_media_master_license_state',
@@ -13,6 +13,16 @@ $mlmm_options = [
     'mlmm_webp_queue_lock',
     'mlmm_webp_queue_kept',
     'mlmm_webp_queue_deleted',
+    // 2.11.0: primeira ativação, agendador e conversão em lote.
+    'mlmm_origem',
+    'mlmm_agendador_trava',
+    'mlmm_agendador_ultima',
+    'mlmm_agendador_visto',
+    'mlmm_lote_estado',
+    'mlmm_lote_feitas',
+    'mlmm_lote_falhas',
+    // 2.11.0: última versão vista pelo atualizador comum.
+    'ml_atu_ml_media_master_ultima',
 ];
 
 foreach ($mlmm_options as $option_name) {
@@ -23,10 +33,13 @@ foreach ($mlmm_options as $option_name) {
     }
 }
 
-// Transients actually used by ML Media Master.
+// Transients usados pelo ML Media Master.
 $mlmm_transients = [
     'ml_media_master_admin_toast',
     'mlmm_github_release_cache',
+    'mlmm_abrir_painel',
+    'ml_atu_ml_media_master',
+    'ml_atu_ml_media_master_falha',
 ];
 
 foreach ($mlmm_transients as $transient_name) {
@@ -81,3 +94,6 @@ wp_clear_scheduled_hook('mllc_ml_media_master_refresh');
 
 // 2.10.2: fila de conversão WebP em segundo plano.
 wp_clear_scheduled_hook('mlmm_process_webp_queue');
+
+// A anotação dos originais guardados (_mlmm_originais_guardados) fica no banco de propósito:
+// os arquivos continuam no servidor e, reinstalando, o plugin volta a cuidar deles.
