@@ -1,6 +1,42 @@
 === ML Media Master ===
-Stable tag: 2.10.2
+Contributors: mlopesdesign
+Tags: webp, images, optimize, media library, bulk convert
+Requires at least: 6.0
+Tested up to: 7.2
+Requires PHP: 8.1
+Stable tag: 2.11.0
+License: GPLv2 or later
 
+Converte JPG, JPEG e PNG para WebP no envio, nas páginas e em lote. GIF nunca é convertido.
+
+== Description ==
+
+* Conversão automática no envio de fotos do WordPress e do ML Gallery Pro.
+* Fotos antigas convertidas aos poucos, em segundo plano, ou de uma vez pela conversão em lote.
+* Você escolhe: guardar ou apagar o arquivo original.
+* O endereço antigo da foto continua funcionando.
+
+== Installation ==
+
+1. Em Plugins > Adicionar plugin, envie o arquivo ZIP e ative.
+2. O painel abre com uma pergunta: guardar ou apagar as fotos originais.
+
+== Changelog ==
+
+= 2.11.0 =
+* Quem já usa o plugin: nada muda nas suas configurações.
+* Instalação nova: o original fica guardado. O painel pergunta o que fazer com ele, e nenhuma foto antiga é convertida antes da resposta.
+* Novo: conversão em lote da Biblioteca de Mídia. Mostra quantas faltam de verdade, dá para pausar e continuar, segue em segundo plano se a tela for fechada e lista as que não deram certo, com o motivo. Pede confirmação antes quando for apagar o original.
+* Corrigido: em site com o agendador do WordPress desligado, a fila de fotos ficava parada. Agora ela anda com as visitas ao site, e o painel avisa.
+* Corrigido: em WordPress instalado em subpasta, o endereço antigo da foto levava a uma página que não existe.
+* Corrigido: com "Remover original" desligado, as fotos enviadas pelo ML Gallery Pro perdiam o original mesmo assim.
+* Foto apagada de vez na Biblioteca leva junto o original guardado. Antes ele ficava esquecido no servidor.
+* Páginas mais leves de montar: a troca dos endereços das fotos não se repete mais a cada bloco.
+* Atualizações: quando a consulta principal ao GitHub é recusada, um caminho reserva encontra a versão nova.
+* Licença: se o servidor de licenças estiver fora do ar, a licença continua valendo.
+* Painel todo em português, em qualquer idioma do site, com nova identidade visual.
+
+= Versões anteriores =
 
 2.10.2 - Corrigido (crítico): o front-end podia cair com erro 500 ("Call to undefined function wp_tempnam()") e sobrecarregar o servidor, porque a troca de imagens por WebP convertia as imagens na hora, dentro da montagem de cada página, e repetia a cada visita as que falhavam. Agora o site só troca a URL quando o WebP já existe; o resto vai para uma fila convertida em segundo plano pelo WP-Cron (até 10 por vez, uma conversão por vez no servidor, no máximo 3 tentativas por imagem, progresso gravado imagem a imagem). Imagens da Biblioteca de Mídia seguem o mesmo caminho do upload: o principal e todos os tamanhos viram WebP, o banco passa a apontar para o WebP e os JPG/PNG são apagados depois que o WebP é conferido de verdade (abre sem erro) — inclusive nas imagens que já tinham WebP de versões antigas e no original guardado ao lado do "-scaled". Arquivos soltos na pasta de uploads também viram WebP e têm o JPG/PNG apagado (pedidos antigos ao .jpg/.png vão para o .webp). Uploads do ML Gallery Pro continuam convertidos e com o JPG/PNG apagado na hora do envio. GIF nunca é convertido. Um WebP que já existe com o mesmo nome e pertence a outra imagem, ou que não abre direito, nunca é apagado nem sobrescrito: aquela imagem simplesmente fica como está. Endereços com "../" para fora da pasta de uploads são ignorados. Nada foi removido: conversão no upload, ML Gallery Pro, troca de URLs e redirecionamento de uploads antigos continuam.
 2.10.1 - Corrigido (crítico): com o plugin ativo sozinho, o site caía com erro fatal "Class ML_License_Client_V2 not found"; o cliente de licença agora é carregado sempre.

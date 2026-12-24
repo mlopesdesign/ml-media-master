@@ -10,6 +10,24 @@ with this file.
 
 ---
 
+## [2.11.0] - 2026-12-24
+
+### Novo
+- Conversão em lote da Biblioteca de Mídia (`includes/class-mlmm-lote.php`): contagem real, pausar, continuar, segundo plano, lista de falhas com motivo e confirmação antes de apagar originais.
+- Primeira ativação pergunta sobre o original (`includes/class-mlmm-primeira-vez.php`). Instalação nova guarda o original; site que já usava continua como estava.
+
+### Corrigido
+- Fila anda sem o WP-Cron (`includes/class-mlmm-agendador.php`), com aviso no painel.
+- Redirecionamento do endereço antigo em WordPress instalado em subpasta.
+- "Remover original" desligado passa a valer também para os envios do ML Gallery Pro.
+- Original guardado sai junto quando a foto é apagada de vez na Biblioteca.
+- Troca de endereços sem repetição por bloco.
+- `readme.txt` completo.
+
+### Mudou
+- Licença e atualizador pelas peças comuns dos plugins ML (`includes/ml-comum`).
+- Painel sempre em português, na paleta oficial.
+
 ## [2.10.2] - 2026-10-25
 
 ### Corrigido

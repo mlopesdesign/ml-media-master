@@ -3,7 +3,7 @@
  * Licença do ML Media Master.
  *
  * 2.10.0: a licença passa a ser emitida e conferida pelo site tools.mlopesdesign.com.br
- * (módulo ML License Hub, cliente ML_License_Client_V2). O servidor antigo
+ * (módulo ML License Hub, cliente ML_Comum_Licenca). O servidor antigo
  * (license.mlopesdesign.com.br/api/license.php) não é mais consultado.
  *
  * Regras do padrão ML:
@@ -24,10 +24,8 @@ if (!defined('ABSPATH')) {
         exit;
 }
 
-// O cliente de licença é carregado ANTES da guarda abaixo: o PHP declara a classe deste
-// arquivo já na compilação, então class_exists() é sempre verdadeiro aqui e o return
-// impediria o carregamento do cliente (erro fatal quando nenhum outro plugin ML o carregou).
-require_once __DIR__ . '/class-ml-license-client.php';
+// 2.11.0: o cliente é a peça comum dos plugins ML (includes/ml-comum), carregada no arquivo
+// principal. Erro do servidor de licenças não derruba mais a licença de ninguém.
 
 if (class_exists('MLMM_License')) {
         return;
@@ -46,7 +44,7 @@ final class MLMM_License {
         const SETTINGS_GRP = 'ml_media_master_group';
         const TOAST        = 'ml_media_master_admin_toast';
 
-        /** @var ML_License_Client_V2|null */
+        /** @var ML_Comum_Licenca|null */
         private static $client = null;
 
         /** @var string */
@@ -55,9 +53,9 @@ final class MLMM_License {
         /** @var bool|null Resultado guardado durante a requisição (zera quando a licença muda). */
         private static $locked = null;
 
-        public static function client(): ML_License_Client_V2 {
+        public static function client(): ML_Comum_Licenca {
                 if (null === self::$client) {
-                        self::$client = new ML_License_Client_V2([
+                        self::$client = new ML_Comum_Licenca([
                                 'api_base'   => self::API_BASE,
                                 'product'    => self::PRODUCT_ID,
                                 'public_key' => self::PUBLIC_KEY,
