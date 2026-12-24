@@ -3,7 +3,7 @@
  * Plugin Name: ML Media Master
  * Plugin URI: https://mlopesdesign.com.br
  * Description: ML Media Master para WordPress: converte JPG, JPEG e PNG para WebP automaticamente no upload (WordPress e ML Gallery Pro). GIF nunca convertido. Licença pelo site tools.mlopesdesign.com.br (teste grátis de 30 dias).
- * Version: 2.11.0
+ * Version: 2.11.1
  * Update URI: https://github.com/mlopesdesign/ml-media-master-releases
  * Requires at least: 6.0
  * Requires PHP: 8.1
@@ -34,7 +34,7 @@ if (is_admin() || wp_doing_cron() || (defined('WP_CLI') && WP_CLI)) {
 
 final class ML_Media_Master {
         private const OPTION_KEY = 'ml_media_master_settings';
-        private const VERSION = '2.11.0';
+        private const VERSION = '2.11.1';
         // 2.10.2: fila de conversão WebP em segundo plano (antes a conversão rodava
         // dentro da renderização da página e derrubava o front-end com 500).
         private const WEBP_QUEUE_OPTION = 'mlmm_webp_queue';
