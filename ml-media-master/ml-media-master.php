@@ -3,7 +3,7 @@
  * Plugin Name: ML Media Master
  * Plugin URI: https://mlopesdesign.com.br
  * Description: ML Media Master para WordPress: converte JPG, JPEG e PNG para WebP automaticamente no upload (WordPress e ML Gallery Pro). GIF nunca convertido. Licença pelo site tools.mlopesdesign.com.br (teste grátis de 30 dias).
- * Version: 2.11.1
+ * Version: 2.11.2
  * Update URI: https://github.com/mlopesdesign/ml-media-master-releases
  * Requires at least: 6.0
  * Requires PHP: 8.1
@@ -34,7 +34,7 @@ if (is_admin() || wp_doing_cron() || (defined('WP_CLI') && WP_CLI)) {
 
 final class ML_Media_Master {
         private const OPTION_KEY = 'ml_media_master_settings';
-        private const VERSION = '2.11.1';
+        private const VERSION = '2.11.2';
         // 2.10.2: fila de conversão WebP em segundo plano (antes a conversão rodava
         // dentro da renderização da página e derrubava o front-end com 500).
         private const WEBP_QUEUE_OPTION = 'mlmm_webp_queue';
@@ -149,6 +149,7 @@ final class ML_Media_Master {
 
                 add_filter('intermediate_image_sizes_advanced', [$this, 'filter_intermediate_sizes'], 999, 3);
                 add_filter('big_image_size_threshold', [$this, 'filter_big_image_threshold'], 999, 1);
+                add_filter('wp_client_side_media_processing_enabled', [$this, 'envio_pelo_servidor'], 20, 1);
 
                 add_filter('wp_get_attachment_url', [$this, 'filter_attachment_url_to_webp'], 20, 2);
                 add_filter('wp_get_attachment_image_src', [$this, 'filter_attachment_image_src_to_webp'], 20, 4);
@@ -778,6 +779,25 @@ final class ML_Media_Master {
 
         private function is_mlgp_available(): bool {
                 return $this->gallery_pro_compat instanceof MLMM_Gallery_Pro_Compat && $this->gallery_pro_compat->is_available();
+        }
+
+        /**
+         * WordPress 7.1+ no Chrome e no Edge: o navegador cria as miniaturas e manda uma por uma DEPOIS da foto.
+         * Como a foto ja virou WebP na chegada, as miniaturas ficavam em JPG e a foto de celular em pe era
+         * recusada por tamanho diferente. Com a otimizacao ligada, o envio segue pelo servidor, como sempre foi.
+         * So vale para envio novo: nao toca em nenhuma foto que ja existe.
+         *
+         * @param mixed $enabled
+         * @return mixed
+         */
+        public function envio_pelo_servidor($enabled) {
+                $this->settings = $this->get_settings();
+
+                if (!empty($this->settings['disable_generated_sizes']) || (!empty($this->settings['enabled']) && ($this->has_gd_webp_engine() || $this->has_any_conversion_engine()))) { // GD primeiro: este filtro roda em toda chamada REST.
+                        return false;
+                }
+
+                return $enabled;
         }
 
         /**

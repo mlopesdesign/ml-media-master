@@ -10,6 +10,11 @@ with this file.
 
 ---
 
+## [2.11.2] - 2026-12-26
+
+### Corrigido
+- WordPress 7.1/7.2 com envio processado no navegador (Chrome e Edge 137+): o original era convertido na primeira etapa e as miniaturas chegavam depois em JPG; foto com rotação EXIF recebia `rest_upload_dimension_mismatch`. Com a otimização ligada, `wp_client_side_media_processing_enabled` devolve `false` e o envio segue pelo servidor.
+
 ## [2.11.1] - 2026-12-24
 
 ### Corrigido
