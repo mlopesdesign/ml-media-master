@@ -179,3 +179,13 @@ html:has(> .toplevel_page_ml-media-master) { background: #1F1F1F; scrollbar-colo
 @media (prefers-reduced-motion: reduce) {
 	.mlmm-admin-wrap * { transition: none !important; }
 }
+
+/* Toasts legiveis: sucesso verde, erro vermelho, texto sempre com contraste. */
+html body .mlmm-toast.mlmm-toast-success{background:#1E7B34!important;border-color:#1E7B34!important;color:#FFFFFF!important}
+html body .mlmm-toast.mlmm-toast-success *,html body .mlmm-toast.mlmm-toast-success::before,html body .mlmm-toast.mlmm-toast-success *::before{color:#FFFFFF!important;fill:#FFFFFF!important}
+html body .mlmm-toast.mlmm-toast-error{background:#B42318!important;border-color:#B42318!important;color:#FFFFFF!important}
+html body .mlmm-toast.mlmm-toast-error *,html body .mlmm-toast.mlmm-toast-error::before,html body .mlmm-toast.mlmm-toast-error *::before{color:#FFFFFF!important;fill:#FFFFFF!important}
+html body .mlmm-toast.mlmm-toast-warning{background:#E8711A!important;border-color:#E8711A!important;color:#1F1F1F!important}
+html body .mlmm-toast.mlmm-toast-warning *,html body .mlmm-toast.mlmm-toast-warning::before,html body .mlmm-toast.mlmm-toast-warning *::before{color:#1F1F1F!important;fill:#1F1F1F!important}
+html body .mlmm-toast.mlmm-toast-info{background:#2D2D2D!important;border-color:#2D2D2D!important;color:#FFFFFF!important}
+html body .mlmm-toast.mlmm-toast-info *,html body .mlmm-toast.mlmm-toast-info::before,html body .mlmm-toast.mlmm-toast-info *::before{color:#FFFFFF!important;fill:#FFFFFF!important}

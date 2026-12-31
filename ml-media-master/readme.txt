@@ -4,7 +4,7 @@ Tags: webp, images, optimize, media library, bulk convert
 Requires at least: 6.0
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 2.11.2
+Stable tag: 2.11.3
 License: GPLv2 or later
 
 Converte JPG, JPEG e PNG para WebP no envio, nas páginas e em lote. GIF nunca é convertido.
@@ -22,6 +22,9 @@ Converte JPG, JPEG e PNG para WebP no envio, nas páginas e em lote. GIF nunca �
 2. O painel abre com uma pergunta: guardar ou apagar as fotos originais.
 
 == Changelog ==
+
+= 2.11.3 =
+* Avisos na tela (toasts) legiveis: sucesso em verde, erro em vermelho, texto com contraste.
 
 = 2.11.2 =
 * Corrigido: no WordPress 7.1 e 7.2, foto enviada pelo Chrome ou pelo Edge ficava com as miniaturas em JPG, e foto de celular em pé dava erro de tamanho no envio. Agora a foto e as miniaturas saem em WebP, como antes.
